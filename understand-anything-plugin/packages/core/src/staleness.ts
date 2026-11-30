@@ -359,18 +359,45 @@ function parseChangedFiles(output: string): string[] {
 }
 
 /**
+ * Resolve a project-supplied commit reference to a commit OID.
+ *
+ * Values can come from graph metadata written by a contributor. A leading
+ * dash would be parsed as an option (for example `--output=<file>`), so it is
+ * rejected before Git runs. `--end-of-options` and `--verify` provide a
+ * second layer, and only the resolved OID is used by callers.
+ */
+function resolveCommitRef(projectDir: string, ref: string): string | null {
+  if (!ref || typeof ref !== "string") return null;
+  if (ref.startsWith("-") || ref.includes("..")) return null;
+  try {
+    const resolved = execFileSync(
+      "git",
+      ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+      { cwd: projectDir, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+    return /^[0-9a-f]{40,64}$/i.test(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Get the list of files that changed between a given commit and HEAD.
- * Returns an empty array if there are no changes or if git encounters an error.
+ * Returns an empty array if the ref is invalid, points outside the repository,
+ * or Git encounters an error.
  */
 export function getChangedFiles(
   projectDir: string,
   lastCommitHash: string,
 ): string[] {
+  const commit = resolveCommitRef(projectDir, lastCommitHash);
+  if (!commit) return [];
   try {
-    const output = execFileSync("git", ["diff", `${lastCommitHash}..HEAD`, "--name-only"], {
-      cwd: projectDir,
-      encoding: "utf-8",
-    });
+    const output = execFileSync(
+      "git",
+      ["diff", "--name-only", "--end-of-options", `${commit}..HEAD`],
+      { cwd: projectDir, encoding: "utf-8" },
+    );
     return parseChangedFiles(output);
   } catch {
     return [];

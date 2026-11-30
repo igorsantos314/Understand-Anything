@@ -32,6 +32,8 @@
     "test": "vitest run",
     "benchmark:large-repo": "node scripts/benchmark-large-repo.mjs",
     "dev:dashboard": "pnpm --filter @understand-anything/dashboard dev",
+    "sbom": "node scripts/generate-sbom.mjs",
+    "security:check": "node scripts/check-dependency-integrity.mjs && node scripts/check-binary-provenance.mjs",
     "lint": "eslint ."
   },
   "devDependencies": {

@@ -16,11 +16,25 @@ Swift repo and verified the dashboard shows non-empty edges" is better. -->
 - [ ] `pnpm test`
 - [ ] Manual smoke test (describe above)
 
+## Security checklist
+
+<!-- Required for changes touching data flow, servers, agents, installers or dependencies. See docs/security/SECURITY_POLICY.md. -->
+
+- [ ] No new outbound destination without an entry in `docs/security/SECURITY_POLICY.md`
+- [ ] Consent/offline behavior preserved (no source egress without machine-local consent)
+- [ ] Paths canonicalised; symlinks refused; writes confined to the data directory
+- [ ] Commands use argument arrays; refs validated with `--end-of-options`
+- [ ] Agent prompts label project content as untrusted; no new unnecessary tool grants
+- [ ] Server routes remain read-only and credential-gated; Host/Origin checks intact
+- [ ] Dependencies pinned; lockfile updated; no unlisted lifecycle script
+- [ ] Regression test added in `tests/security/` (or explained why not)
+- [ ] N/A — no security-relevant surface changed
+
 ## Versioning
 
 <!-- If this PR ships a user-visible behavior change, bump the version in ALL
-five manifests per CLAUDE.md. If it's docs/tests/internal-only, leave them
+seven manifests per CLAUDE.md. If it's docs/tests/internal-only, leave them
 alone and the maintainer will bump on merge. -->
 
-- [ ] Version bumped in all five manifests, OR
+- [ ] Version bumped in all seven manifests, OR
 - [ ] N/A — internal/docs-only change

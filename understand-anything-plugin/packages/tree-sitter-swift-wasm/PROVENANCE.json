@@ -1,0 +1,9 @@
+{
+  "artifact": "tree-sitter-swift.wasm",
+  "sha256": "0bbf7a0668f8f155addbcd8284880447dbe393b67b5eb09c7b042b02080d9498",
+  "source": "github:alex-pinkus/tree-sitter-swift",
+  "upstream": "https://github.com/alex-pinkus/tree-sitter-swift",
+  "revision": "d42e9bb24646c4dbf1f5ec476a35b96d817da448",
+  "toolchain": "tree-sitter-cli@0.26.9",
+  "license": "MIT"
+}

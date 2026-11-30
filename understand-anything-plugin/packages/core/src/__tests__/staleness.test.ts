@@ -58,21 +58,36 @@ beforeEach(() => {
 });
 
 describe("getChangedFiles", () => {
-  it("returns changed file list from git diff", () => {
-    mockedExecFileSync.mockReturnValue("src/index.ts\nsrc/utils.ts\n");
+  const OID = "a".repeat(40);
+
+  it("resolves the ref and returns the changed file list", () => {
+    mockedExecFileSync.mockImplementation((_command, args) =>
+      (args as string[])[0] === "rev-parse"
+        ? `${OID}\n`
+        : "src/index.ts\nsrc/utils.ts\n",
+    );
 
     const result = getChangedFiles("/project", "abc123");
 
     expect(result).toEqual(["src/index.ts", "src/utils.ts"]);
-    expect(mockedExecFileSync).toHaveBeenCalledWith(
+    expect(mockedExecFileSync).toHaveBeenNthCalledWith(
+      1,
       "git",
-      ["diff", "abc123..HEAD", "--name-only"],
+      ["rev-parse", "--verify", "--end-of-options", "abc123^{commit}"],
+      { cwd: "/project", encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    expect(mockedExecFileSync).toHaveBeenNthCalledWith(
+      2,
+      "git",
+      ["diff", "--name-only", "--end-of-options", `${OID}..HEAD`],
       { cwd: "/project", encoding: "utf-8" },
     );
   });
 
   it("returns empty array when no changes", () => {
-    mockedExecFileSync.mockReturnValue("");
+    mockedExecFileSync.mockImplementation((_command, args) =>
+      (args as string[])[0] === "rev-parse" ? `${OID}\n` : "",
+    );
 
     const result = getChangedFiles("/project", "abc123");
 
@@ -88,11 +103,22 @@ describe("getChangedFiles", () => {
 
     expect(result).toEqual([]);
   });
+
+  it("refuses option-shaped refs without invoking git", () => {
+    for (const ref of ["--output=/tmp/pwn", "-p", "HEAD..main"]) {
+      expect(getChangedFiles("/project", ref)).toEqual([]);
+    }
+    expect(mockedExecFileSync).not.toHaveBeenCalled();
+  });
 });
 
 describe("isStale", () => {
+  const OID = "b".repeat(40);
+
   it("returns stale when files have changed", () => {
-    mockedExecFileSync.mockReturnValue("src/index.ts\n");
+    mockedExecFileSync.mockImplementation((_command, args) =>
+      (args as string[])[0] === "rev-parse" ? `${OID}\n` : "src/index.ts\n",
+    );
 
     const result = isStale("/project", "abc123");
 
@@ -103,7 +129,9 @@ describe("isStale", () => {
   });
 
   it("returns not stale when no files changed", () => {
-    mockedExecFileSync.mockReturnValue("");
+    mockedExecFileSync.mockImplementation((_command, args) =>
+      (args as string[])[0] === "rev-parse" ? `${OID}\n` : "",
+    );
 
     const result = isStale("/project", "abc123");
 

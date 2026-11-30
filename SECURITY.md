@@ -28,11 +28,22 @@ the maintainer will reply with a private channel.
 
 ## Scope
 
-This project is a **local-only** static-analysis tool. It runs on a
-developer's machine, reads the analyzed project, and writes the resulting
-graph to the project's data directory (`.ua/`, or the legacy `.understand-anything/` when it already exists). It does not phone home and the dashboard's
-file-content endpoint is gated behind an access token and a graph-derived
-path allowlist.
+This project is a **local-first** static-analysis tool. The structural analyzers, graph storage, incremental comparison and dashboard run on the developer's machine and do not make network requests. The dashboard's file-content endpoint is gated behind an access token and a graph-derived path allowlist.
+
+However, `/understand` is an LLM pipeline: the host agent (Claude Code, Devin, Codex, OpenCode, …) reads source excerpts, README/manifests and configuration files and sends them to the model provider configured in that agent. That transfer is **not** performed by repository code, but it is performed on the analyzed content. Understand Anything now requires a recorded, machine-local consent decision before those stages run, stores auto-update enablement outside the analyzed repository, excludes credential material by default, and offers `--offline` for deterministic analysis without any model call.
+
+What stays on the machine:
+
+- File inventory, structural extraction, fingerprints, graph JSON, lessons, diff overlays and logs.
+- The dashboard and viewer bind to `127.0.0.1` only and serve read-only data behind a per-process token.
+
+What can leave the machine, only with explicit consent:
+
+- Prompts derived from source excerpts, README/manifests and configuration files, sent to the configured model provider.
+- Figma document data, only when the user runs `/understand-figma` with a Figma token.
+- A version-pinned viewer tarball, downloaded from GitHub when the dashboard fast path is used.
+
+The committed graph (`.ua/` or `.understand-anything/`) is architecture metadata and should be treated as confidential unless the repository audience is trusted. It contains summaries, layer names and tour/lesson text, not full file bodies by design.
 
 Issues we care about:
 

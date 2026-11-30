@@ -1,6 +1,6 @@
 # Auto-Update Knowledge Graph (Internal — Hook-Triggered)
 
-Incrementally update the knowledge graph after a commit. Do not ask the user for confirmation.
+Incrementally update the knowledge graph after a commit. Machine-local consent is required before any analyzed content is sent to a model; if consent is missing or the project is not trusted for unattended egress, ask the user and stop. Never send source without that decision.
 
 **Cost rule:** deletion-only, ignored-only, generated-artifact-only, and cosmetic-only updates dispatch no LLM agent. Local structural updates dispatch file-analyzer only for the current files that actually changed structurally. Whole-graph architecture/tour agents run only when the prepared plan requests them.
 
@@ -15,6 +15,15 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
 2. Require `$UA_DIR/knowledge-graph.json` and `$UA_DIR/meta.json`. If either is missing, report that `/understand` must create a baseline and **STOP**.
 3. Read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. If they match, report that the graph is current and **STOP**.
 4. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata.
+
+4.5. **Egress gate (mandatory).**
+   - If `UA_OFFLINE=1`, stop: offline mode forbids model calls and external APIs.
+   - Set `PROVIDER="${UA_PROVIDER:-host-agent}"`.
+   - Run `node "$PLUGIN_ROOT/skills/understand/consent.mjs" require --project "$PROJECT_ROOT" --provider "$PROVIDER"`. If it exits 2, ask the user before doing anything else and stop until they explicitly grant consent. A committed `.ua/config.json` cannot grant it.
+   - Before each model-backed phase, record metadata only:
+     `node "$PLUGIN_ROOT/skills/understand/consent.mjs" record --project "$PROJECT_ROOT" --provider "$PROVIDER" --stage "<stage>" --files <count> --commit "$HEAD_COMMIT"`.
+     If recording fails, stop and do not dispatch.
+
 5. Ensure core is built, then run the bundled helper with parameterized arguments:
 
    ```bash
@@ -102,7 +111,7 @@ node "$PLUGIN_ROOT/skills/understand/finalize-incremental.mjs" "$PROJECT_ROOT"
 
 The finalizer performs deterministic graph/layer/tour validation and independently reruns the shared symbol check on the exact graph before writing. It atomically saves `knowledge-graph.json`, patches changed fingerprints while preserving untouched entries, removes deleted fingerprints, and only then writes `meta.json`. A graph-save failure must never advance the fingerprint or commit baseline. If symbol loss is first detected here, follow the same one-retry procedure, rerun merge and any required architecture/tour phases, then finalize; an already-used or unsuccessful repair must stop with the old graph and baselines intact.
 
-After the finalizer exits successfully, publish lessons with the same rules as **Lesson publication** in SKILL.md's incremental save gate — only lessons staged by the current invocation: atomically move `$UA_DIR/intermediate/code-lessons.normalized.json` over `$UA_DIR/code-lessons.json` when this run staged it; when lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead; when the finalizer failed, touch nothing so the previous graph and lessons stay consistent. `PARTIAL_UPDATE` never attempts lessons, but incremental updates can still delete or newly ignore files from the graph while their source-derived lessons survive — so for every action except `SKIP` (and `PARTIAL_UPDATE` in particular), after the finalizer succeeds and the publication rules above have been applied, run:
+After the finalizer exits successfully, publish lessons with the same rules as **Lesson publication** in SKILL.md's incremental save gate — only lessons staged by the current invocation: sanitise keys, then atomically move `$UA_DIR/intermediate/code-lessons.normalized.json` over `$UA_DIR/code-lessons.json` when this run staged it; when lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead; when the finalizer failed, touch nothing so the previous graph and lessons stay consistent. `PARTIAL_UPDATE` never attempts lessons, but incremental updates can still delete or newly ignore files from the graph while their source-derived lessons survive — so for every action except `SKIP` (and `PARTIAL_UPDATE` in particular), after the finalizer succeeds and the publication rules above have been applied, run:
 
 ```bash
 node "$PLUGIN_ROOT/skills/understand/prune-code-lessons.mjs" "$PROJECT_ROOT"

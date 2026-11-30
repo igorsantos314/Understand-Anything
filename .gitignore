@@ -5,6 +5,9 @@ dist
 .DS_Store
 .env
 .env.*
+# Synthetic security fixtures are intentionally committed with fake canaries.
+!tests/security/fixtures/secrets/.env
+!tests/security/fixtures/secrets/.env.example
 coverage/
 benchmark-results/
 *.log

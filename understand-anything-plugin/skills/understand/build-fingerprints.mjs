@@ -57,6 +57,7 @@ const {
   registerAllParsers,
   buildFingerprintStore,
   saveFingerprints,
+  isSecurityExcludedPath,
 } = core;
 
 async function main() {
@@ -75,6 +76,15 @@ async function main() {
   if (!projectRoot || !Array.isArray(filePaths) || typeof gitCommitHash !== 'string') {
     throw new Error(
       'Invalid input: requires { projectRoot: string, filePaths: string[], gitCommitHash: string }',
+    );
+  }
+
+  // Credential material must never enter a fingerprint baseline, even if an
+  // upstream inventory or a project ignore rule tries to include it.
+  const denied = filePaths.filter((filePath) => isSecurityExcludedPath(filePath));
+  if (denied.length > 0) {
+    throw new Error(
+      `Refusing to fingerprint security-excluded path(s): ${denied.join(', ')}`,
     );
   }
 

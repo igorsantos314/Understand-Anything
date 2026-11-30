@@ -72,7 +72,7 @@ function startViewer(projectRoot) {
     const proc = spawn(
       process.execPath,
       [VIEWER_BIN, projectRoot, "--no-open", "--port", "0"],
-      { env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] },
+      { env: { ...process.env, UA_ALLOW_QUERY_TOKEN: "1" }, stdio: ["ignore", "pipe", "pipe"] },
     );
     let out = "";
     const timer = setTimeout(() => {
@@ -241,7 +241,7 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer port fallb
     // Hold the default port and the next one so the viewer has to retry twice.
     const blockers = await Promise.all([5173, 5174].map(occupyPort));
     const proc = spawn(process.execPath, [VIEWER_BIN, root, "--no-open"], {
-      env: { ...process.env },
+      env: { ...process.env, UA_ALLOW_QUERY_TOKEN: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     try {

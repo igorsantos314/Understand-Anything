@@ -20,10 +20,12 @@ Analyzes a Figma file and produces an interactive design knowledge graph in the 
 
 1. Parse `$ARGUMENTS` for a Figma URL or bare file key (the non-flag token) and an optional `--language <lang>`.
 2. Resolve `PROJECT_ROOT` to the current working directory. **Resolve the data directory `$UA_DIR`** once and reuse it for every read and write below: `UA_DIR="$PROJECT_ROOT/$([ -d "$PROJECT_ROOT/.understand-anything" ] && echo .understand-anything || echo .ua)"` — the legacy `.understand-anything/` when it already exists, otherwise the new `.ua/`. Because each phase may run in a fresh shell, carry `$UA_DIR` forward like `$PROJECT_ROOT`, re-resolving it with the same line if a later command block needs it.
-3. Resolve `PLUGIN_ROOT` and ensure core is built (same logic as `/understand` Phase 0.1.5). If `packages/core/dist/figma/index.js` is missing, run:
+3. Resolve `PLUGIN_ROOT` and ensure core is built (same logic as `/understand` Phase 0.1.5). If `packages/core/dist/figma/index.js` is missing, **ask the user before running any installer or build**:
    ```bash
-   cd "$PLUGIN_ROOT" && (pnpm install --frozen-lockfile 2>/dev/null || pnpm install) && pnpm --filter @understand-anything/core build
+   echo "Core build is missing. Proposed setup command:"
+   echo "  cd \"$PLUGIN_ROOT\" && pnpm install --frozen-lockfile && pnpm --filter @understand-anything/core build"
    ```
+   Do not execute it silently.
 4. `mkdir -p $UA_DIR/intermediate`.
 
 ## Phase 1 — FETCH & PARSE (deterministic)

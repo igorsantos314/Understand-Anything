@@ -22,6 +22,6 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "pack:release": "node build.mjs && npm pack"
+    "pack:release": "node build.mjs && npm pack && node scripts/write-digest.mjs"
   }
 }

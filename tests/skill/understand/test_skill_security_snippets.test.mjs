@@ -62,11 +62,16 @@ describe('skill command hardening', () => {
     expect(content).toMatch(/: "\$\{PLUGIN_ROOT:\?Run step 3 first so PLUGIN_ROOT is set\}"/);
     expect(content).toMatch(/: "\$\{PROJECT_DIR:\?Run step 1 first so PROJECT_DIR is set\}"/);
     expect(content).toMatch(/: "\$\{DASHBOARD_DIR:\?Run step 5 first so DASHBOARD_DIR is set\}"/);
-    expect(content).toMatch(/cd "\$PLUGIN_ROOT" && pnpm --filter @understand-anything\/core build/);
+    expect(content).toMatch(/pnpm install --frozen-lockfile/);
+    expect(content).toMatch(/pnpm --filter @understand-anything\/core build/);
+    expect(content).toMatch(/Ask the user before running any installer/);
     expect(content).toMatch(/cd "\$DASHBOARD_DIR" && GRAPH_DIR="\$PROJECT_DIR" npx vite/);
-    // Fast path: the viewer URL is version-pinned and both npx arguments are quoted.
+    // Fast path: the viewer is downloaded to a temp file, verified against a
+    // published SHA-256, and only then executed.
     expect(content).toMatch(/VIEWER_URL="https:\/\/github\.com\/Egonex-AI\/Understand-Anything\/releases\/download\/v\$\{PLUGIN_VERSION\}\/understand-anything-viewer\.tgz"/);
-    expect(content).toMatch(/npx --yes "\$VIEWER_URL" "\$PROJECT_DIR"/);
+    expect(content).toMatch(/verify-digest\.mjs/);
+    expect(content).toMatch(/npx --yes "\$VIEWER_TGZ" "\$PROJECT_DIR"/);
+    expect(content).not.toMatch(/npx --yes "\$VIEWER_URL"/);
   });
 
   it('marks project-controlled context as untrusted data', () => {

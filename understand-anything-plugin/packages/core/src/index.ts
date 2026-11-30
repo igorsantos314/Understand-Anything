@@ -1,6 +1,42 @@
 export * from "./types.js";
 export * from "./persistence/index.js";
 export {
+  sanitiseProjectPath,
+  sanitiseNodeId,
+  sanitiseGraphArtifact,
+  sanitiseRecordPaths,
+  sanitiseCodeLessonsArtifact,
+  findAbsoluteGraphPaths,
+  type SanitiseGraphResult,
+  type AbsolutePathFinding,
+} from "./sanitise.js";
+export {
+  ALL_EGRESS_CATEGORIES,
+  DEFAULT_PROVIDER,
+  ConsentRequiredError,
+  canonicalProjectPath,
+  describeStatus,
+  egressLogPath,
+  getProjectState,
+  grantConsent,
+  hasConsent,
+  isAutoUpdateEnabled,
+  isOffline,
+  loadState,
+  recordEgress,
+  requireConsent,
+  resolveStateDir,
+  revokeConsent,
+  saveState,
+  setAutoUpdate,
+  stateFilePath,
+  type ConsentRecord,
+  type EgressCategory,
+  type EgressEvent,
+  type MachineState,
+  type ProjectState,
+} from "./consent.js";
+export {
   KnowledgeGraphSchema,
   validateGraph,
   sanitizeGraph,
@@ -126,6 +162,33 @@ export {
 export {
   createIgnoreFilter,
   DEFAULT_IGNORE_PATTERNS,
+  SECURITY_DENY_PATTERNS,
+  SECURITY_TEMPLATE_ALLOWLIST,
+  isSecurityExcludedPath,
   type IgnoreFilter,
 } from "./ignore-filter.js";
+export {
+  SafeFileError,
+  buildAllowedPathSet,
+  readSafeProjectFile,
+  type ReadSafeProjectFileOptions,
+  type SafeFileErrorCode,
+  type SafeProjectFile,
+} from "./safe-file.js";
+export {
+  DASHBOARD_CSP,
+  applySecurityHeaders,
+  buildDashboardCsp,
+  checkRequestOrigin,
+  createSessionToken,
+  isAllowedOrigin,
+  isAuthorizedRequest,
+  isLoopbackHost,
+  isSessionExchangeRequest,
+  readSessionCookie,
+  sessionCookie,
+  type AuthorizationOptions,
+  type RequestGuardFailure,
+  type RequestGuardResult,
+} from "./http-guard.js";
 export { generateStarterIgnoreFile } from "./ignore-generator.js";

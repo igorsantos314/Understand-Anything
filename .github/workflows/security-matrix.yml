@@ -1,0 +1,31 @@
+name: Security matrix
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build isolated runner
+        run: docker build -f tests/security/Dockerfile -t understand-anything-security .
+
+      - name: Run security matrix without network
+        run: |
+          docker run --rm \
+            --network none \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=512m \
+            --tmpfs /app/node_modules/.vite:rw,size=256m \
+            --tmpfs /app/node_modules/.vite-temp:rw,size=64m \
+            understand-anything-security

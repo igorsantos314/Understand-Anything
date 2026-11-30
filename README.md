@@ -114,6 +114,8 @@ Point `/understand-knowledge` at a [Karpathy-pattern LLM wiki](https://gist.gith
 
 > **Using a local model?** For privacy or enterprise setups, point your platform at a local model provider such as [Ollama](https://docs.ollama.com/integrations) — follow their integration guide to change the model provider.
 
+> **Privacy:** Structural scanning, fingerprints, the graph and the dashboard stay local. `/understand` asks your agent's model provider to read source excerpts, README/manifests and configuration files, so the first run records an explicit machine-local consent decision; `--offline` runs deterministic stages with no model or external API call. Credential files (`.env`, keys, tokens) are excluded by default. The committed graph is architecture metadata and should be treated as confidential. See [SECURITY.md](SECURITY.md) and the [security audit](docs/security/README.md).
+
 ### 2. Analyze your codebase
 
 ```bash
@@ -172,7 +174,7 @@ An interactive web dashboard opens with your codebase visualized as a graph — 
 # Re-run anytime — incremental by default (only re-analyzes changed files)
 /understand
 
-# Auto-update on every commit via a post-commit hook
+# Auto-update on every commit (machine-local opt-in; project config is advisory only)
 /understand --auto-update
 
 # Scope to a subdirectory (for huge monorepos)
@@ -328,7 +330,7 @@ The graph is just JSON — **commit it once, and teammates skip the pipeline**. 
 .ua/diff-overlay.json
 ```
 
-**Keep it fresh:** enable `/understand --auto-update` — a post-commit hook incrementally patches the graph so each commit lands with a matching graph. Or re-run `/understand` manually before releases.
+**Keep it fresh:** enable `/understand --auto-update` — a post-commit hook incrementally patches the graph so each commit lands with a matching graph. The switch is stored machine-locally; a committed `.ua/config.json` cannot enable unattended egress on its own, and the first model-backed run requires explicit consent. Or re-run `/understand` manually before releases.
 
 **Large graphs (10 MB+):** track with **git-lfs**.
 

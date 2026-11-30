@@ -1,0 +1,8 @@
+{
+  "artifact": "tree-sitter-dart.wasm",
+  "sha256": "3706261fc734e7eddd1a33cf1b031571eba4b017fe55d3b8910af31a1399f9a4",
+  "source": "npm:tree-sitter-dart@1.0.0",
+  "upstream": "https://www.npmjs.com/package/tree-sitter-dart/v/1.0.0",
+  "revision": "upstream 1.0.0 grammar rebuilt with tree-sitter-cli@0.26.x (dylink.0 ABI)",
+  "license": "MIT"
+}

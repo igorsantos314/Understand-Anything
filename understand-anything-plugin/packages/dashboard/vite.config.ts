@@ -11,11 +11,29 @@ import {
   type GraphFreshnessInput,
   type GraphFreshnessResult,
 } from "../core/src/staleness";
+import {
+  SafeFileError,
+  readSafeProjectFile,
+} from "../core/src/safe-file";
+import {
+  applySecurityHeaders,
+  buildDashboardCsp,
+  checkRequestOrigin,
+  createSessionToken,
+  isAuthorizedRequest,
+  isSessionExchangeRequest,
+  sessionCookie,
+} from "../core/src/http-guard";
 
 // Generate a one-time token when the server process starts.
 // This token is printed to the terminal and must be in the URL
 // to fetch knowledge-graph.json or diff-overlay.json.
 const ACCESS_TOKEN = process.env.UNDERSTAND_ACCESS_TOKEN || crypto.randomBytes(16).toString("hex");
+const SESSION_TOKEN = createSessionToken();
+const SECURITY_CSP = buildDashboardCsp(process.env);
+const ALLOW_QUERY_TOKEN =
+  process.env.UA_ALLOW_QUERY_TOKEN === "1" ||
+  process.env.UA_ALLOW_QUERY_TOKEN === "true";
 const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
 
 // Legacy directory first — projects analyzed before the `.ua` rename keep
@@ -125,18 +143,6 @@ function rejectFileRequest(message: string, statusCode = 400) {
 function readSourceFile(url: URL) {
   const requestedPath = url.searchParams.get("path") ?? "";
   if (!requestedPath) return rejectFileRequest("Missing path");
-  if (requestedPath.includes("\0")) return rejectFileRequest("Invalid path");
-  if (path.isAbsolute(requestedPath)) return rejectFileRequest("Absolute paths are not allowed");
-
-  const normalizedPath = path.normalize(requestedPath);
-  if (
-    normalizedPath === "." ||
-    normalizedPath.startsWith(`..${path.sep}`) ||
-    normalizedPath === ".." ||
-    path.isAbsolute(normalizedPath)
-  ) {
-    return rejectFileRequest("Path must stay inside the project");
-  }
 
   const graphFile = findGraphFile("knowledge-graph.json");
   if (!graphFile) {
@@ -144,47 +150,29 @@ function readSourceFile(url: URL) {
   }
 
   const projectRoot = projectRootFromGraphFile(graphFile);
-  const absoluteFile = path.resolve(projectRoot, normalizedPath);
-  const relativeToRoot = path.relative(projectRoot, absoluteFile);
-  if (
-    !relativeToRoot ||
-    relativeToRoot.startsWith(`..${path.sep}`) ||
-    relativeToRoot === ".." ||
-    path.isAbsolute(relativeToRoot)
-  ) {
-    return rejectFileRequest("Path must stay inside the project");
-  }
-  const safeRelativePath = relativeToRoot.split(path.sep).join("/");
-  if (!graphFilePathSet(graphFile, projectRoot).has(safeRelativePath)) {
-    return rejectFileRequest("File is not in the knowledge graph", 404);
-  }
-
-  let stat: fs.Stats;
   try {
-    stat = fs.statSync(absoluteFile);
-  } catch {
-    return rejectFileRequest("File not found", 404);
+    const file = readSafeProjectFile({
+      projectRoot,
+      relativePath: requestedPath,
+      allowedPaths: graphFilePathSet(graphFile, projectRoot),
+      maxBytes: MAX_SOURCE_FILE_BYTES,
+    });
+    return {
+      statusCode: 200,
+      payload: {
+        path: file.realRelativePath,
+        language: detectLanguage(file.realRelativePath),
+        content: file.content,
+        sizeBytes: file.sizeBytes,
+        lineCount: file.lineCount,
+      },
+    };
+  } catch (error) {
+    if (error instanceof SafeFileError) {
+      return rejectFileRequest(error.message, error.statusCode);
+    }
+    return rejectFileRequest("File could not be read", 500);
   }
-
-  if (!stat.isFile()) return rejectFileRequest("Path is not a file");
-  if (stat.size > MAX_SOURCE_FILE_BYTES) {
-    return rejectFileRequest("File is too large to preview", 413);
-  }
-
-  const buffer = fs.readFileSync(absoluteFile);
-  if (buffer.includes(0)) return rejectFileRequest("Binary files cannot be previewed", 415);
-
-  const content = buffer.toString("utf8");
-  return {
-    statusCode: 200,
-    payload: {
-      path: safeRelativePath,
-      language: detectLanguage(relativeToRoot),
-      content,
-      sizeBytes: buffer.byteLength,
-      lineCount: content.length === 0 ? 0 : content.split(/\r\n|\n|\r/).length,
-    },
-  };
 }
 
 export interface DashboardFreshnessReport {
@@ -259,7 +247,10 @@ type DashboardDataMiddleware = (
 
 export function createDashboardDataMiddleware(
   accessToken: string,
+  options: { sessionToken?: string; allowQueryToken?: boolean } = {},
 ): DashboardDataMiddleware {
+  const sessionToken = options.sessionToken ?? createSessionToken();
+  const allowQueryToken = options.allowQueryToken ?? true;
   return (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1:5173");
     if (url.pathname !== "/staleness.json") {
@@ -269,7 +260,13 @@ export function createDashboardDataMiddleware(
 
     res.setHeader("Cache-Control", "no-store");
 
-    if (url.searchParams.get("token") !== accessToken) {
+    if (
+      !isAuthorizedRequest(req, url, {
+        accessToken,
+        sessionToken,
+        allowQueryToken,
+      })
+    ) {
       sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
       return;
     }
@@ -288,7 +285,10 @@ export function createDashboardDataMiddleware(
  */
 export function createDataEndpointsMiddleware(
   accessToken: string,
+  options: { sessionToken?: string; allowQueryToken?: boolean } = {},
 ): DashboardDataMiddleware {
+  const sessionToken = options.sessionToken ?? createSessionToken();
+  const allowQueryToken = options.allowQueryToken ?? true;
   return (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1:5173");
     const pathname = url.pathname;
@@ -307,8 +307,15 @@ export function createDataEndpointsMiddleware(
     }
 
     // FIX 3 — require the one-time token on all data endpoints.
-    // Requests without a matching ?token= get a 403.
-    if (url.searchParams.get("token") !== accessToken) {
+    // Browser sessions use the HttpOnly cookie from /session; CLI clients may
+    // use Authorization: Bearer. Query tokens are opt-in for compatibility.
+    if (
+      !isAuthorizedRequest(req, url, {
+        accessToken,
+        sessionToken,
+        allowQueryToken,
+      })
+    ) {
       sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
       return;
     }
@@ -507,8 +514,40 @@ const config: DashboardViteConfig = {
           );
         });
 
-        server.middlewares.use(createDashboardDataMiddleware(ACCESS_TOKEN));
-        server.middlewares.use(createDataEndpointsMiddleware(ACCESS_TOKEN));
+        server.middlewares.use((req, res, next) => {
+          applySecurityHeaders(res, { csp: SECURITY_CSP });
+          const guard = checkRequestOrigin(req);
+          if (!guard.ok) {
+            res.statusCode = guard.failure.statusCode;
+            res.setHeader("Content-Type", "text/plain; charset=utf-8");
+            res.end(guard.failure.message);
+            return;
+          }
+          if (req.url?.startsWith("/session")) {
+            if (!isSessionExchangeRequest(req, ACCESS_TOKEN)) {
+              sendJson(res, 403, { error: "Forbidden: invalid bootstrap token" });
+              return;
+            }
+            res.statusCode = 204;
+            res.setHeader("Set-Cookie", sessionCookie(SESSION_TOKEN));
+            res.end();
+            return;
+          }
+          next();
+        });
+
+        server.middlewares.use(
+          createDashboardDataMiddleware(ACCESS_TOKEN, {
+            sessionToken: SESSION_TOKEN,
+            allowQueryToken: ALLOW_QUERY_TOKEN,
+          }),
+        );
+        server.middlewares.use(
+          createDataEndpointsMiddleware(ACCESS_TOKEN, {
+            sessionToken: SESSION_TOKEN,
+            allowQueryToken: ALLOW_QUERY_TOKEN,
+          }),
+        );
       },
     },
   ],

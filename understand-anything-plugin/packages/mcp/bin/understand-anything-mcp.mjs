@@ -36,6 +36,12 @@ import {
   buildOnboardingGuide,
 } from "@understand-anything/skill";
 import { changedFiles } from "../lib/changed-files.mjs";
+import {
+  projectRootsFromArgv,
+  resolveProjectRootInScope,
+  resolveProjectRoots,
+} from "../lib/project-scope.mjs";
+import { formatDashboardAccess } from "../lib/dashboard-access.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VIEWER_BIN = path.resolve(__dirname, "../../viewer/bin/viewer.mjs");
@@ -51,15 +57,17 @@ const { version: SERVER_VERSION } = JSON.parse(
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+// Authorized project roots are fixed at startup. `projectPath` remains for
+// compatibility but must resolve inside one of them.
+const authorizedRoots = resolveProjectRoots(projectRootsFromArgv());
+if (authorizedRoots === null) {
+  console.error(
+    "[understand-anything-mcp] WARNING: UA_MCP_ALLOW_ANY_PROJECT=1 disables project scoping",
+  );
+}
+
 function resolveProjectRoot(projectPath) {
-  const raw = projectPath ?? process.env.DEVIN_PROJECT_DIR ?? process.cwd();
-  const resolved = path.resolve(raw);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    throw new Error(`Project directory not found: ${resolved}`);
-  }
-  // Canonicalise symlinks (e.g. macOS /tmp → /private/tmp) so the root is
-  // stable as a dashboard session key and in reported paths.
-  return fs.realpathSync(resolved);
+  return resolveProjectRootInScope(projectPath, authorizedRoots);
 }
 
 function textResult(text) {
@@ -463,10 +471,17 @@ server.registerTool(
         .max(65535)
         .optional()
         .describe("Port to bind on 127.0.0.1 (default: OS-assigned free port)."),
+      showToken: z
+        .boolean()
+        .optional()
+        .describe(
+          "Include the access token in the returned URL. Defaults to false; " +
+            "the token is a secret and should only be shared on request.",
+        ),
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
-  async ({ projectPath, port }) => {
+  async ({ projectPath, port, showToken }) => {
     try {
       const root = resolveProjectRoot(projectPath);
       const { error } = requireGraph(root);
@@ -481,14 +496,22 @@ server.registerTool(
       }
 
       const url = await startDashboard(root, port);
+      const access = formatDashboardAccess(url, {
+        showToken:
+          showToken === true || process.env.UA_MCP_SHOW_TOKEN === "1",
+      });
       return textResult(
         [
-          `Dashboard is running at ${url}`,
+          `Dashboard is running at ${access.url}`,
           `Viewing: ${path.join(resolveUaDir(root), "knowledge-graph.json")}`,
           "",
-          "Share the full URL including the ?token= parameter — without it the dashboard",
-          "shows an access-token gate. The dashboard stays up for the rest of this session.",
-        ].join("\n"),
+          access.hint,
+          access.tokenIncluded
+            ? ""
+            : "The server stays up for the rest of this session.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
       );
     } catch (err) {
       return errorResult(err.message);

@@ -440,7 +440,7 @@ async function main() {
       scan.importMap ?? {},
       importMapRefreshPaths,
     );
-    atomicWriteJson(graphPath, {
+    core.saveGraphArtifact(projectRoot, {
       ...refreshedGraph,
       project: projectMetadata(previousGraph.project, plan, scan),
     });
@@ -501,7 +501,7 @@ async function main() {
     const symbolReport = await validateIncrementalSymbols(projectRoot, { graph, intermediateDir });
     process.stderr.write(`${formatSymbolReport(symbolReport)}\n`);
     if (!symbolReport.ok) throw new Error('Unresolved incremental symbol loss; baseline not advanced');
-    atomicWriteJson(graphPath, graph);
+    core.saveGraphArtifact(projectRoot, graph);
     graphWritten = true;
   }
 
@@ -520,7 +520,16 @@ async function main() {
   } catch (error) {
     if (graphWritten) {
       if (previousGraph && Array.isArray(previousGraph.nodes)) {
-        atomicWriteJson(graphPath, previousGraph);
+        try {
+          core.saveGraphArtifact(projectRoot, previousGraph);
+        } catch {
+          // Rollback must restore the previous bytes even if the old graph no
+          // longer passes schema validation. Sanitisation still applies.
+          atomicWriteJson(
+            graphPath,
+            core.sanitiseGraphArtifact(previousGraph, projectRoot).graph,
+          );
+        }
       }
       if (fingerprintsExisted && fingerprintBackup && typeof fingerprintBackup === 'object' && !Array.isArray(fingerprintBackup)) {
         atomicWriteJson(fingerprintPath, fingerprintBackup);

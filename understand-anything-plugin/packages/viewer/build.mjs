@@ -31,4 +31,6 @@ cpSync(dashboardDist, viewerDist, { recursive: true });
 rmSync(viewerServerDist, { recursive: true, force: true });
 mkdirSync(viewerServerDist, { recursive: true });
 cpSync(coreStaleness, join(viewerServerDist, "staleness.js"));
+cpSync(join(here, "..", "core", "dist", "safe-file.js"), join(viewerServerDist, "safe-file.js"));
+cpSync(join(here, "..", "core", "dist", "http-guard.js"), join(viewerServerDist, "http-guard.js"));
 console.log(`Embedded dashboard build into ${viewerDist}`);

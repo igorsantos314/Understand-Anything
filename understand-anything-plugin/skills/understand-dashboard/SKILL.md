@@ -113,18 +113,30 @@ Start the Understand Anything dashboard to visualize the knowledge graph for the
    : "${PROJECT_DIR:?Run step 1 first so PROJECT_DIR is set}"
    PLUGIN_VERSION=$(node -p "require('$PLUGIN_ROOT/package.json').version")
    VIEWER_URL="https://github.com/Egonex-AI/Understand-Anything/releases/download/v${PLUGIN_VERSION}/understand-anything-viewer.tgz"
-   npx --yes "$VIEWER_URL" "$PROJECT_DIR"
+   VIEWER_TMP=$(mktemp -d)
+   VIEWER_TGZ="$VIEWER_TMP/understand-anything-viewer.tgz"
+   curl -fsSL -o "$VIEWER_TGZ" "$VIEWER_URL"
+   if curl -fsSL -o "$VIEWER_TMP/viewer.sha256" "$VIEWER_URL.sha256"; then
+     node "$PLUGIN_ROOT/packages/viewer/scripts/verify-digest.mjs" \
+       "$VIEWER_TGZ" "$VIEWER_TMP/viewer.sha256" || exit 1
+     npx --yes "$VIEWER_TGZ" "$PROJECT_DIR"
+   else
+     echo "No published SHA-256 for this viewer build."
+   fi
    ```
    Run this in the background. It prints the same `🔑  Dashboard URL` line as the dev server:
    - If the line appears, **skip steps 5-6** and continue at step 7.
-   - If the process exits without printing it (no release asset for this version, or no network), fall back to steps 5-6.
+   - If the digest is missing, **stop and ask the user** whether to run the unverified tarball. Only if they explicitly accept may you run `npx --yes "$VIEWER_TGZ" "$PROJECT_DIR"`; never execute an unverified artifact silently.
+   - If the process exits without printing the URL (no release asset for this version, or no network), fall back to steps 5-6.
 
-5. Fallback: install dependencies and build if needed:
+5. Fallback: install dependencies and build if needed. **Ask the user before running any installer or build.** Show the exact command and wait for confirmation:
    ```bash
    : "${PLUGIN_ROOT:?Run step 3 first so PLUGIN_ROOT is set}"
    DASHBOARD_DIR="${DASHBOARD_DIR:-$PLUGIN_ROOT/packages/dashboard}"
-   cd "$DASHBOARD_DIR" && (pnpm install --frozen-lockfile 2>/dev/null || pnpm install)
+   echo "Proposed setup command (requires confirmation):"
+   echo "  cd \"$DASHBOARD_DIR\" && pnpm install --frozen-lockfile"
    ```
+   Do not execute it silently. If the user declines, stop and point them at the prebuilt viewer.
    Then ensure the core package is built (the dashboard depends on it):
    ```bash
    : "${PLUGIN_ROOT:?Run step 3 first so PLUGIN_ROOT is set}"

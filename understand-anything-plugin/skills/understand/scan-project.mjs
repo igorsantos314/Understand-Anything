@@ -92,7 +92,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { createIgnoreFilter, resolveUaDir } = core;
+const { createIgnoreFilter, resolveUaDir, isSecurityExcludedPath } = core;
 
 // ---------------------------------------------------------------------------
 // Language detection
@@ -774,8 +774,26 @@ async function main() {
   const defaultsOnly = userIgnoresPresent ? buildDefaultsOnlyFilter() : combined;
 
   let filteredByIgnore = 0;
+  let securityExcluded = 0;
+  const securityWarnings = [];
+  for (const pattern of excludePatterns) {
+    const candidate = pattern.startsWith("!") ? pattern.slice(1) : pattern;
+    const normalised = candidate.replace(/^\.\//, "").replace(/\/$/, "");
+    if (normalised && isSecurityExcludedPath(normalised)) {
+      securityWarnings.push(
+        `Warning: --exclude pattern "${pattern}" targets security-excluded ` +
+          `credential material and cannot re-include it; the deny-list wins.`,
+      );
+    }
+  }
   const kept = [];
   for (const rel of candidates) {
+    // Credential material is rejected before the user/ignore filter runs, so a
+    // `!` negation in a project-controlled ignore file cannot re-include it.
+    if (isSecurityExcludedPath(rel)) {
+      securityExcluded++;
+      continue;
+    }
     const isIgnoredCombined = combined.isIgnored(rel);
     if (!isIgnoredCombined) {
       kept.push(rel);
@@ -840,6 +858,18 @@ async function main() {
 
   // 4. Determinism: preserve the documented locale-independent path order.
   fileEntries.sort((a, b) => compareStableStrings(a.path, b.path));
+
+  // Security invariant: no credential material may reach any output, even if
+  // a filter, platform path quirk or future refactor tries to re-introduce it.
+  for (const entry of fileEntries) {
+    if (isSecurityExcludedPath(entry.path)) {
+      throw new Error(
+        `Security deny-list violation: ${entry.path} reached the scan output`,
+      );
+    }
+  }
+  for (const warning of securityWarnings) process.stderr.write(`${warning}\n`);
+
   const contentDigest = contentHash.digest('hex');
 
   // 5. Stats.
@@ -858,6 +888,7 @@ async function main() {
     files: fileEntries,
     totalFiles: fileEntries.length,
     filteredByIgnore,
+    securityExcluded,
     estimatedComplexity,
     failures,
     stats: {
@@ -876,6 +907,7 @@ async function main() {
   process.stderr.write(
     `scan-project: filesScanned=${fileEntries.length} ` +
     `filteredByIgnore=${filteredByIgnore} ` +
+    `securityExcluded=${securityExcluded} ` +
     `complexity=${estimatedComplexity}\n`,
   );
 }

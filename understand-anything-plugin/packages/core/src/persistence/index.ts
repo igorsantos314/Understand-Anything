@@ -1,8 +1,19 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { join, isAbsolute, relative, basename } from "node:path";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
+import { join } from "node:path";
 import type { KnowledgeGraph, AnalysisMeta, ProjectConfig } from "../types.js";
 import type { FingerprintStore } from "../fingerprint.js";
 import { validateGraph } from "../schema.js";
+import {
+  sanitiseGraphArtifact,
+  sanitiseRecordPaths,
+} from "../sanitise.js";
 
 const UA_DIR = ".ua";
 const LEGACY_UA_DIR = ".understand-anything";
@@ -33,52 +44,49 @@ function ensureDir(projectRoot: string): string {
   return dir;
 }
 
+function atomicWriteFile(filePath: string, content: string): void {
+  const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(temporaryPath, content, "utf-8");
+    renameSync(temporaryPath, filePath);
+  } catch (error) {
+    try {
+      unlinkSync(temporaryPath);
+    } catch {
+      // best effort cleanup
+    }
+    throw error;
+  }
+}
+
 /**
- * Sanitise every node's filePath before writing to disk.
+ * Sanitise an artifact and write it atomically.
  *
- * The analysis agent produces absolute paths like:
- *   /Users/alice/company/src/auth.ts
- *
- * We convert them to paths relative to projectRoot:
- *   src/auth.ts
- *
- * Three cases are handled:
- *   1. Path is inside projectRoot      → make it relative
- *   2. Path is absolute but outside    → keep only the filename (last segment)
- *   3. Path is already relative        → leave it untouched
- *
- * This means the developer's home directory, username, and company
- * directory layout are never written to knowledge-graph.json.
+ * `saveGraph` remains permissive for backwards compatibility (it is used by
+ * callers and tests that intentionally persist invalid graphs). Every product
+ * write path must use `saveGraphArtifact`, which validates first and refuses
+ * to publish a graph that would not load.
  */
-function sanitiseFilePaths(
-  graph: KnowledgeGraph,
+export function saveGraphArtifact(
   projectRoot: string,
+  graph: KnowledgeGraph,
 ): KnowledgeGraph {
-  const normalRoot = projectRoot.endsWith("/")
-    ? projectRoot
-    : projectRoot + "/";
+  const result = validateGraph(graph);
+  if (!result.success) {
+    const detail = result.fatal ?? result.errors?.join("; ") ?? "unknown error";
+    throw new Error(`Refusing to save invalid knowledge graph: ${detail}`);
+  }
 
-  const sanitisedNodes = graph.nodes.map((node) => {
-    if (typeof node.filePath !== "string") return node;
-
-    const fp = node.filePath;
-
-    if (!isAbsolute(fp)) {
-      // Already relative — nothing to do.
-      return node;
-    }
-
-    if (fp.startsWith(normalRoot) || fp.startsWith(projectRoot)) {
-      // Inside the project root — make it relative.
-      return { ...node, filePath: relative(projectRoot, fp) };
-    }
-
-    // Absolute but outside the project root — use only the filename
-    // so we leak as little as possible.
-    return { ...node, filePath: basename(fp) };
-  });
-
-  return { ...graph, nodes: sanitisedNodes };
+  const sanitised = sanitiseGraphArtifact(
+    (result.data as KnowledgeGraph) ?? graph,
+    projectRoot,
+  ).graph;
+  const dir = ensureDir(projectRoot);
+  atomicWriteFile(
+    join(dir, GRAPH_FILE),
+    JSON.stringify(sanitised, null, 2),
+  );
+  return sanitised;
 }
 
 export function saveGraph(projectRoot: string, graph: KnowledgeGraph): void {
@@ -88,7 +96,7 @@ export function saveGraph(projectRoot: string, graph: KnowledgeGraph): void {
   // Without this, absolute paths like /Users/alice/company/src/auth.ts
   // are written verbatim into knowledge-graph.json and later served
   // by the dashboard server, leaking the developer's directory layout.
-  const sanitised = sanitiseFilePaths(graph, projectRoot);
+  const sanitised = sanitiseGraphArtifact(graph, projectRoot).graph;
 
   writeFileSync(
     join(dir, GRAPH_FILE),
@@ -121,7 +129,8 @@ export function loadGraph(
 
 export function saveMeta(projectRoot: string, meta: AnalysisMeta): void {
   const dir = ensureDir(projectRoot);
-  writeFileSync(join(dir, META_FILE), JSON.stringify(meta, null, 2), "utf-8");
+  const sanitised = sanitiseRecordPaths(meta, projectRoot);
+  writeFileSync(join(dir, META_FILE), JSON.stringify(sanitised, null, 2), "utf-8");
 }
 
 export function loadMeta(projectRoot: string): AnalysisMeta | null {
@@ -166,7 +175,7 @@ const DOMAIN_GRAPH_FILE = "domain-graph.json";
 
 export function saveDomainGraph(projectRoot: string, graph: KnowledgeGraph): void {
   const dir = ensureDir(projectRoot);
-  const sanitised = sanitiseFilePaths(graph, projectRoot);
+  const sanitised = sanitiseGraphArtifact(graph, projectRoot).graph;
   writeFileSync(
     join(dir, DOMAIN_GRAPH_FILE),
     JSON.stringify(sanitised, null, 2),

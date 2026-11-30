@@ -24,6 +24,8 @@ $ErrorActionPreference = 'Stop'
 
 $RepoUrl    = if ($env:UA_REPO_URL) { $env:UA_REPO_URL } else { 'https://github.com/Egonex-AI/Understand-Anything.git' }
 $RepoDir    = if ($env:UA_DIR)      { $env:UA_DIR }      else { Join-Path $HOME '.understand-anything\repo' }
+$RepoRef    = if ($env:UA_REF)      { $env:UA_REF }      else { 'main' }
+$AssumeYes  = $env:UA_YES -eq '1'
 $PluginLink = Join-Path $HOME '.understand-anything-plugin'
 
 # Platform table - Target = skills directory; Style = "per-skill" | "folder"
@@ -61,6 +63,8 @@ $($Platforms.Keys -join ', ')
 Environment:
   UA_REPO_URL   Override clone URL
   UA_DIR        Override clone destination (default: %USERPROFILE%\.understand-anything\repo)
+  UA_REF        Branch, tag or commit to install (default: main; pin a tag for production)
+  UA_YES=1      Non-interactive: accept the displayed update without prompting
 "@
 }
 
@@ -89,13 +93,32 @@ function Get-SkillsRoot { Join-Path $RepoDir 'understand-anything-plugin\skills'
 
 function Clone-Or-Update {
     if (Test-Path (Join-Path $RepoDir '.git')) {
-        Write-Host "-> Updating existing checkout at $RepoDir"
-        git -C $RepoDir pull --ff-only
+        Write-Host "-> Updating existing checkout at $RepoDir (ref $RepoRef)"
+        git -C $RepoDir fetch --tags --prune origin $RepoRef
+        $upstream = (git -C $RepoDir rev-parse FETCH_HEAD).Trim()
+        $current  = (git -C $RepoDir rev-parse HEAD).Trim()
+        $ahead    = [int](git -C $RepoDir rev-list --count "$upstream..HEAD")
+        $behind   = [int](git -C $RepoDir rev-list --count "HEAD..$upstream")
+        if ($ahead -ne 0) {
+            Write-Error "Checkout has $ahead local commit(s) not in $RepoRef; refusing to overwrite. Review with: git -C `"$RepoDir`" log --oneline $upstream..HEAD"
+        }
+        if ($behind -ne 0) {
+            Write-Host "-> $behind commit(s) available from $RepoRef:"
+            git -C $RepoDir log --oneline "HEAD..$upstream" | Select-Object -First 20 | ForEach-Object { Write-Host $_ }
+            if (-not $AssumeYes) {
+                $answer = Read-Host 'Apply this update? [y/N]'
+                if ($answer -notmatch '^(?i)y(es)?$') { Write-Host 'Update cancelled.'; exit 1 }
+            }
+        }
+        git -C $RepoDir merge --ff-only $upstream
+        Write-Host "-> Revision: $((git -C $RepoDir rev-parse HEAD).Trim())"
     } else {
-        Write-Host "-> Cloning $RepoUrl -> $RepoDir"
+        Write-Host "-> Cloning $RepoUrl (ref $RepoRef) -> $RepoDir"
         $parent = Split-Path -Parent $RepoDir
         if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent | Out-Null }
-        git clone $RepoUrl $RepoDir
+        git clone --branch $RepoRef $RepoUrl $RepoDir
+        if ($LASTEXITCODE -ne 0) { Write-Error "Clone failed" }
+        Write-Host "-> Revision: $((git -C $RepoDir rev-parse HEAD).Trim())"
     }
 }
 
@@ -225,7 +248,7 @@ function Cmd-Install([string]$Id) {
             name        = 'understand'
             description = 'Analyze codebase into interactive knowledge graph - Understand Anything'
             prompt      = ConvertTo-FileUri (Join-Path $pluginRoot 'skills\understand\SKILL.md')
-            tools       = @('read', 'write', 'shell', 'grep', 'glob', 'code', 'subagent')
+            tools       = @('read', 'write', 'shell', 'grep', 'glob', 'code')
             resources   = $resources
         }
         $agentJson = Join-Path $agentsDir 'understand.json'

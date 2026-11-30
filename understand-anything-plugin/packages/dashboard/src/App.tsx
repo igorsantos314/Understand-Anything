@@ -31,6 +31,7 @@ import {
   startFreshnessRefresh,
   type DashboardFreshnessReport,
 } from "./freshness";
+import { stripTokenFromLocation, tokenFromSearch } from "./session";
 
 // Lazy-load heavy / optional components so they ship in separate chunks.
 const CodeViewer = lazy(() => import("./components/CodeViewer"));
@@ -54,7 +55,7 @@ function shouldShowOnboarding(): boolean {
 }
 
 /** Resolve data file URL — in demo mode, use env var URLs; otherwise use local paths with token. */
-function dataUrl(fileName: string, token: string | null): string {
+function dataUrl(fileName: string, _token: string | null): string {
   if (DEMO_MODE) {
     const envMap: Record<string, string | undefined> = {
       "knowledge-graph.json": import.meta.env.VITE_GRAPH_URL,
@@ -70,7 +71,9 @@ function dataUrl(fileName: string, token: string | null): string {
     return `${base.endsWith("/") ? base : `${base}/`}${fileName}`;
   }
   const path = `/${fileName}`;
-  return token ? `${path}?token=${encodeURIComponent(token)}` : path;
+  // Browser sessions authenticate with the HttpOnly cookie set by /session.
+  // CLI/demo callers do not use this helper.
+  return path;
 }
 
 /**
@@ -79,16 +82,19 @@ function dataUrl(fileName: string, token: string | null): string {
  */
 function resolveInitialToken(): string | null {
   if (DEMO_MODE) return "__demo__";
-  const params = new URLSearchParams(window.location.search);
-  const urlToken = params.get("token");
+  const urlToken = tokenFromSearch(window.location.search);
   if (urlToken) {
     sessionStorage.setItem(SESSION_TOKEN_KEY, urlToken);
-    // Clean the URL
-    params.delete("token");
-    const cleanSearch = params.toString();
-    const newUrl =
-      window.location.pathname + (cleanSearch ? `?${cleanSearch}` : "") + window.location.hash;
-    window.history.replaceState(null, "", newUrl);
+    // Clean the URL before any data request or navigation.
+    window.history.replaceState(
+      null,
+      "",
+      stripTokenFromLocation(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      ),
+    );
     return urlToken;
   }
   return sessionStorage.getItem(SESSION_TOKEN_KEY);
@@ -96,11 +102,35 @@ function resolveInitialToken(): string | null {
 
 function App() {
   const [accessToken, setAccessToken] = useState<string | null>(resolveInitialToken);
+  const [sessionReady, setSessionReady] = useState(DEMO_MODE);
 
   const handleTokenValid = useCallback((token: string) => {
     sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    setSessionReady(false);
     setAccessToken(token);
   }, []);
+
+  useEffect(() => {
+    if (DEMO_MODE || !accessToken) return;
+    let cancelled = false;
+    fetch("/session", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!cancelled) setSessionReady(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        setAccessToken(null);
+        setSessionReady(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
 
   // In demo mode, skip token gate entirely
   if (DEMO_MODE) {
@@ -110,6 +140,14 @@ function App() {
   // Show the token gate when no token is available
   if (accessToken === null) {
     return <TokenGate onTokenValid={handleTokenValid} />;
+  }
+
+  if (!sessionReady) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-root text-text-muted text-sm">
+        Establishing local session…
+      </div>
+    );
   }
 
   return <Dashboard accessToken={accessToken} />;

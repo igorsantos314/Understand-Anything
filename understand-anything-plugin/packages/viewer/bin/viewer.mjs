@@ -24,6 +24,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getGraphFreshnessBatch } from "./dist/staleness.js";
+import {
+  SafeFileError,
+  readSafeProjectFile,
+} from "./dist/safe-file.js";
+import {
+  applySecurityHeaders,
+  buildDashboardCsp,
+  checkRequestOrigin,
+  createSessionToken,
+  isAuthorizedRequest,
+  isSessionExchangeRequest,
+  sessionCookie,
+} from "./dist/http-guard.js";
 
 const DIST_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
@@ -84,6 +97,11 @@ if (!graphDir) {
 }
 
 const ACCESS_TOKEN = process.env.UNDERSTAND_ACCESS_TOKEN || crypto.randomBytes(16).toString("hex");
+const SESSION_TOKEN = createSessionToken();
+const SECURITY_CSP = buildDashboardCsp(process.env);
+const ALLOW_QUERY_TOKEN =
+  process.env.UA_ALLOW_QUERY_TOKEN === "1" ||
+  process.env.UA_ALLOW_QUERY_TOKEN === "true";
 
 // ── Helpers (mirroring vite.config.ts) ────────────────────────────────────
 
@@ -145,57 +163,30 @@ function readSourceFile(url) {
   const reject = (message, statusCode = 400) => ({ statusCode, payload: { error: message } });
   const requestedPath = url.searchParams.get("path") ?? "";
   if (!requestedPath) return reject("Missing path");
-  if (requestedPath.includes("\0")) return reject("Invalid path");
-  if (path.isAbsolute(requestedPath)) return reject("Absolute paths are not allowed");
 
-  const normalizedPath = path.normalize(requestedPath);
-  if (
-    normalizedPath === "." ||
-    normalizedPath.startsWith(`..${path.sep}`) ||
-    normalizedPath === ".." ||
-    path.isAbsolute(normalizedPath)
-  ) {
-    return reject("Path must stay inside the project");
-  }
-
-  const absoluteFile = path.resolve(projectRoot, normalizedPath);
-  const relativeToRoot = path.relative(projectRoot, absoluteFile);
-  if (
-    !relativeToRoot ||
-    relativeToRoot.startsWith(`..${path.sep}`) ||
-    relativeToRoot === ".." ||
-    path.isAbsolute(relativeToRoot)
-  ) {
-    return reject("Path must stay inside the project");
-  }
-  const safeRelativePath = relativeToRoot.split(path.sep).join("/");
-  if (!graphFilePathSet().has(safeRelativePath)) {
-    return reject("File is not in the knowledge graph", 404);
-  }
-
-  let stat;
   try {
-    stat = fs.statSync(absoluteFile);
-  } catch {
-    return reject("File not found", 404);
+    const file = readSafeProjectFile({
+      projectRoot,
+      relativePath: requestedPath,
+      allowedPaths: graphFilePathSet(),
+      maxBytes: MAX_SOURCE_FILE_BYTES,
+    });
+    return {
+      statusCode: 200,
+      payload: {
+        path: file.realRelativePath,
+        language: detectLanguage(file.realRelativePath),
+        content: file.content,
+        sizeBytes: file.sizeBytes,
+        lineCount: file.lineCount,
+      },
+    };
+  } catch (error) {
+    if (error instanceof SafeFileError) {
+      return reject(error.message, error.statusCode);
+    }
+    return reject("File could not be read", 500);
   }
-  if (!stat.isFile()) return reject("Path is not a file");
-  if (stat.size > MAX_SOURCE_FILE_BYTES) return reject("File is too large to preview", 413);
-
-  const buffer = fs.readFileSync(absoluteFile);
-  if (buffer.includes(0)) return reject("Binary files cannot be previewed", 415);
-
-  const content = buffer.toString("utf8");
-  return {
-    statusCode: 200,
-    payload: {
-      path: safeRelativePath,
-      language: detectLanguage(relativeToRoot),
-      content,
-      sizeBytes: buffer.byteLength,
-      lineCount: content.length === 0 ? 0 : content.split(/\r\n|\n|\r/).length,
-    },
-  };
 }
 
 function serveGraphJson(res, fileName) {
@@ -318,6 +309,15 @@ const PROTECTED = new Set([
 ]);
 
 const server = createServer((req, res) => {
+  applySecurityHeaders(res, { csp: SECURITY_CSP });
+  const guard = checkRequestOrigin(req);
+  if (!guard.ok) {
+    res.statusCode = guard.failure.statusCode;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end(guard.failure.message);
+    return;
+  }
+
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
 
@@ -325,12 +325,29 @@ const server = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
   }
 
+  if (pathname === "/session") {
+    if (!isSessionExchangeRequest(req, ACCESS_TOKEN)) {
+      sendJson(res, 403, { error: "Forbidden: invalid bootstrap token" });
+      return;
+    }
+    res.statusCode = 204;
+    res.setHeader("Set-Cookie", sessionCookie(SESSION_TOKEN));
+    res.end();
+    return;
+  }
+
   if (!PROTECTED.has(pathname)) {
     serveStatic(res, pathname);
     return;
   }
 
-  if (url.searchParams.get("token") !== ACCESS_TOKEN) {
+  if (
+    !isAuthorizedRequest(req, url, {
+      accessToken: ACCESS_TOKEN,
+      sessionToken: SESSION_TOKEN,
+      allowQueryToken: ALLOW_QUERY_TOKEN,
+    })
+  ) {
     sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
     return;
   }

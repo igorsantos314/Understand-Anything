@@ -20,7 +20,9 @@ set -euo pipefail
 
 REPO_URL="${UA_REPO_URL:-https://github.com/Egonex-AI/Understand-Anything.git}"
 REPO_DIR="${UA_DIR:-$HOME/.understand-anything/repo}"
+REPO_REF="${UA_REF:-main}"
 PLUGIN_LINK="$HOME/.understand-anything-plugin"
+ASSUME_YES="${UA_YES:-0}"
 
 # Platform table — id|skills-target-dir|style
 # style "per-skill": one symlink per skill into the target dir
@@ -91,14 +93,54 @@ prompt_platform() {
   printf '%s\n' "${ids[$((choice-1))]}"
 }
 
+confirm() {
+  local prompt="$1"
+  if [[ "$ASSUME_YES" == "1" ]]; then
+    printf '%s [auto-yes]\n' "$prompt" >&2
+    return 0
+  fi
+  local answer=""
+  if { exec 3</dev/tty; } 2>/dev/null; then
+    printf '%s [y/N] ' "$prompt" >&2
+    read -r answer <&3 || true
+    exec 3<&-
+  else
+    printf '%s [y/N] ' "$prompt" >&2
+    read -r answer || true
+  fi
+  [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
 clone_or_update() {
   if [[ -d "$REPO_DIR/.git" ]]; then
-    printf -- '→ Updating existing checkout at %s\n' "$REPO_DIR"
-    git -C "$REPO_DIR" pull --ff-only
+    printf -- '→ Updating existing checkout at %s (ref %s)\n' "$REPO_DIR" "$REPO_REF"
+    git -C "$REPO_DIR" fetch --tags --prune origin "$REPO_REF"
+    local upstream current ahead behind
+    upstream="$(git -C "$REPO_DIR" rev-parse FETCH_HEAD)"
+    current="$(git -C "$REPO_DIR" rev-parse HEAD)"
+    ahead="$(git -C "$REPO_DIR" rev-list --count "${upstream}..HEAD")"
+    behind="$(git -C "$REPO_DIR" rev-list --count "HEAD..${upstream}")"
+    if [[ "$ahead" != "0" ]]; then
+      printf 'Error: the checkout has %s local commit(s) not present in %s.\n' "$ahead" "$REPO_REF" >&2
+      printf 'Refusing to overwrite local changes. Review with:\n' >&2
+      printf '  git -C "%s" log --oneline %s..HEAD\n' "$REPO_DIR" "$upstream" >&2
+      exit 1
+    fi
+    if [[ "$behind" != "0" ]]; then
+      printf '→ %s commit(s) available from %s:\n' "$behind" "$REPO_REF"
+      git -C "$REPO_DIR" log --oneline "HEAD..${upstream}" | head -20
+      if ! confirm "Apply this update?"; then
+        printf 'Update cancelled.\n' >&2
+        exit 1
+      fi
+    fi
+    git -C "$REPO_DIR" merge --ff-only "$upstream"
+    printf '→ Revision: %s\n' "$(git -C "$REPO_DIR" rev-parse HEAD)"
   else
-    printf -- '→ Cloning %s → %s\n' "$REPO_URL" "$REPO_DIR"
+    printf -- '→ Cloning %s (ref %s) → %s\n' "$REPO_URL" "$REPO_REF" "$REPO_DIR"
     mkdir -p "$(dirname "$REPO_DIR")"
-    git clone "$REPO_URL" "$REPO_DIR"
+    git clone --branch "$REPO_REF" "$REPO_URL" "$REPO_DIR"
+    printf '→ Revision: %s\n' "$(git -C "$REPO_DIR" rev-parse HEAD)"
   fi
 }
 
@@ -212,7 +254,7 @@ cmd_install() {
   "name": "understand",
   "description": "Analyze codebase into interactive knowledge graph — Understand Anything",
   "prompt": "file://$plugin_root/skills/understand/SKILL.md",
-  "tools": ["read", "write", "shell", "grep", "glob", "code", "subagent"],
+  "tools": ["read", "write", "shell", "grep", "glob", "code"],
   "resources": [
 $resources
   ]
@@ -268,8 +310,8 @@ cmd_update() {
     printf 'No installation found at %s. Run install first.\n' "$REPO_DIR" >&2
     exit 1
   fi
-  git -C "$REPO_DIR" pull --ff-only
-  printf '✓ Updated.\n'
+  clone_or_update
+  printf '✓ Updated to %s.\n' "$(git -C "$REPO_DIR" rev-parse HEAD)"
 }
 
 usage() {
@@ -288,6 +330,8 @@ $(platform_ids | sed 's/^/  - /')
 Environment:
   UA_REPO_URL  Override clone URL (default: official repo)
   UA_DIR       Override clone destination (default: \$HOME/.understand-anything/repo)
+  UA_REF       Branch, tag or commit to install (default: main; pin a tag for production)
+  UA_YES=1     Non-interactive: accept the displayed update without prompting
 USAGE
 }
 

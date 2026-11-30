@@ -16,7 +16,8 @@ Analyze the current codebase and produce a `knowledge-graph.json` file in the pr
   - `--no-auto-update` — Disable automatic graph updates (writes `autoUpdate: false` to `$UA_DIR/config.json`)
   - `--review` — Run full LLM graph-reviewer instead of inline deterministic validation
   - `--language <lang>` — Generate all textual content (summaries, descriptions, tags, titles, languageNotes, languageLesson) in the specified language. Accepts ISO 639-1 codes (`zh`, `ja`, `ko`, `en`, `es`, `fr`, `de`, etc.) or friendly names (`chinese`, `japanese`, `korean`, `english`, `spanish`, etc.). Locale variants supported: `zh-TW`, `zh-HK`, etc. Defaults to `en` (English). Stores preference in `$UA_DIR/config.json` for consistency across incremental updates.
-  - `--exclude <patterns>` — Comma-separated glob patterns for additional files/directories to exclude from analysis (e.g., `--exclude "tests/*,docs/*"`). These patterns take highest priority over built-in defaults and `.understandignore` rules. Supports gitignore syntax including `!` negation.
+  - `--exclude <patterns>` — Comma-separated glob patterns for additional files/directories to exclude from analysis (e.g., `--exclude "tests/*,docs/*"`). These patterns take highest priority over built-in defaults and `.understandignore` rules. Supports gitignore syntax including `!` negation. Credential material (`.env`, keys, tokens) is always excluded by an immutable deny-list and cannot be re-included.
+  - `--offline` — Run deterministic structural stages only (scan + fingerprint). No model call and no external API is made. A semantic graph is not produced in this mode.
   - A directory path (e.g. `/path/to/repo` or `../other-project`) — Analyze the given directory instead of the current working directory
 
 ---
@@ -120,9 +121,13 @@ Determine whether to run a full analysis or incremental update.
    fi
 
    if [ ! -f "$PLUGIN_ROOT/packages/core/dist/index.js" ]; then
-     cd "$PLUGIN_ROOT" && (pnpm install --frozen-lockfile 2>/dev/null || pnpm install) && pnpm --filter @understand-anything/core build
+     echo "Core build is missing. Proposed setup command:"
+     echo "  cd \"$PLUGIN_ROOT\" && pnpm install --frozen-lockfile && pnpm --filter @understand-anything/core build"
+     echo "Ask the user to confirm before running any installer or build."
    fi
    ```
+
+   Do not run `pnpm install` without the user's explicit confirmation. If they decline, stop: the analysis needs the built core.
 
    If `pnpm` is missing, report to the user: "Install Node.js ≥ 22 and pnpm ≥ 10, then re-run `/understand`."
 
@@ -145,10 +150,34 @@ Determine whether to run a full analysis or incremental update.
    ```bash
    find "$UA_DIR/" -maxdepth 1 -type d -name '.trash-*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
    ```
-3.5. **Auto-update configuration:**
-    - If `--auto-update` is in `$ARGUMENTS`: write `{"autoUpdate": true}` to `$UA_DIR/config.json`
-    - If `--no-auto-update` is in `$ARGUMENTS`: write `{"autoUpdate": false}` to `$UA_DIR/config.json`
-    - These flags only set the config — analysis proceeds normally regardless.
+3.5. **Auto-update configuration (machine-local):**
+    - The authoritative auto-update switch is machine-local state stored outside the analyzed project. A project `config.json` is advisory only and can never enable unattended egress.
+    - If `--auto-update` is in `$ARGUMENTS`: run
+      `node "<SKILL_DIR>/consent.mjs" auto-update on --project "$PROJECT_ROOT"` and also write `{"autoUpdate": true}` to `$UA_DIR/config.json` as an advisory hint.
+    - If `--no-auto-update` is in `$ARGUMENTS`: run
+      `node "<SKILL_DIR>/consent.mjs" auto-update off --project "$PROJECT_ROOT"` and write `{"autoUpdate": false}` to `$UA_DIR/config.json`.
+    - These flags only set the configuration — analysis proceeds normally regardless.
+
+ 3.8. **Egress authorization and offline mode (mandatory gate):**
+    - Set `PROVIDER="${UA_PROVIDER:-host-agent}"`.
+    - If `--offline` is in `$ARGUMENTS` or `UA_OFFLINE=1`, do **not** dispatch any model-backed agent and do not call any external API. Run only the deterministic path:
+      ```bash
+      node "<SKILL_DIR>/offline-scan.mjs" "$PROJECT_ROOT"
+      ```
+      This produces the structural inventory and fingerprint baseline, with no semantic graph. Report the inventory (files, languages, `securityExcluded`), state that semantic graph generation was skipped because offline mode is active, and **STOP**. Do not write, modify, or claim to update `knowledge-graph.json`.
+    - Otherwise, require a recorded machine-local consent:
+      ```bash
+      node "<SKILL_DIR>/consent.mjs" require --project "$PROJECT_ROOT" --provider "$PROVIDER" --categories C0,C1,C2
+      ```
+      If it exits non-zero (status 2), **STOP the model pipeline before Phase 1**. Explain to the user exactly what would be sent (source excerpts, README/manifests, config files) and to which provider, then ask whether to authorize.
+      - If the user declines, run the deterministic path instead (`node "<SKILL_DIR>/offline-scan.mjs" "$PROJECT_ROOT"`), report the structural inventory and that no semantic graph was generated, and **STOP**.
+      - Only if they explicitly agree, run the `grant` command printed by the CLI and continue. Never grant on the user's behalf without an explicit answer.
+    - Record each authorized phase before dispatch (metadata only; no file names or content):
+      ```bash
+      node "<SKILL_DIR>/consent.mjs" record --project "$PROJECT_ROOT" --provider "$PROVIDER" \
+        --stage "file-analyzer" --files <count> --commit "<current commit hash>"
+      ```
+      Use stage names `project-scanner`, `file-analyzer`, `assemble-reviewer`, `architecture-analyzer`, `container-namer`, `tour-builder`, `code-lesson-writer`, `graph-reviewer` as applicable. If recording fails, **STOP** — do not dispatch.
 
  3.6. **Language configuration:**
     - Parse `$ARGUMENTS` for `--language <lang>` flag. If found, extract the language code.
@@ -179,6 +208,10 @@ Determine whether to run a full analysis or incremental update.
    List all `*knowledge-graph*.json` files in `$UA_DIR/` **excluding** `knowledge-graph.json` itself (e.g. `frontend-knowledge-graph.json`, `backend-knowledge-graph.json`). If any subdomain graphs exist, run the merge script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
    ```bash
    python "<SKILL_DIR>/merge-subdomain-graphs.py" "$PROJECT_ROOT"
+   ```
+   Then route the result through the single sanitising writer so no absolute path from a subdomain graph reaches disk:
+   ```bash
+   node "<SKILL_DIR>/save-graph.mjs" --sanitize-in-place "$PROJECT_ROOT"
    ```
    The script discovers subdomain graphs, loads the existing `knowledge-graph.json` as a base (if present), and merges everything into `knowledge-graph.json` (deduplicating nodes and edges). Report the merge summary to the user, then continue with the merged graph.
 
@@ -719,7 +752,7 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 
 **Lesson publication.** `$UA_DIR/code-lessons.json` is only ever written after the graph/tour it describes is saved, and only from lessons staged by the current invocation:
 
-- If this run attempted lessons, the finalizer exited successfully, and this run's staged `$UA_DIR/intermediate/code-lessons.normalized.json` exists, atomically move it over `$UA_DIR/code-lessons.json`.
+- If this run attempted lessons, the finalizer exited successfully, and this run's staged `$UA_DIR/intermediate/code-lessons.normalized.json` exists, sanitise its keys with `node "<SKILL_DIR>/save-graph.mjs" --lessons "$PROJECT_ROOT" "$UA_DIR/intermediate/code-lessons.normalized.json"` and then atomically move it over `$UA_DIR/code-lessons.json`.
 - If this run attempted lessons and they were skipped or failed (no staged document) while `$UA_DIR/code-lessons.json` exists, delete it — stale lessons with `tourOrder` badges for a rebuilt tour must not survive.
 - If the finalizer fails (**STOP**), touch nothing: the previous `$UA_DIR/code-lessons.json` stays beside the previous graph and tour.
 - If this run never attempted lessons — review-only `--review` reruns that skip Phase 5 and scratch cleanup, for example — leave `$UA_DIR/code-lessons.json` untouched, even when a staged document left behind by an earlier interrupted run is present; abandoned staged lessons must not be published beside a saved tour.
@@ -898,9 +931,22 @@ Pass these parameters in the dispatch prompt:
 
 Report to the user: `[Phase 7/7] Saving knowledge graph...`
 
-1. Write the final knowledge graph to `$UA_DIR/knowledge-graph.json`.
+1. Write the final knowledge graph to a staging file, then publish it through the single sanitising writer. Never write `$UA_DIR/knowledge-graph.json` directly:
 
-   Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
+   ```bash
+   # The assembled object from Phase 6 must be written to:
+   #   $UA_DIR/intermediate/final-graph.json
+   node "<SKILL_DIR>/save-graph.mjs" "$PROJECT_ROOT" "$UA_DIR/intermediate/final-graph.json"
+   ```
+
+   The writer validates the schema, rewrites absolute host paths (nodes, ids, edges, layers, tour) to project-relative paths, and writes atomically. If it exits non-zero, **STOP** and report the validation error; do not fall back to a direct write.
+
+   Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, sanitise its keys and atomically move it over `$UA_DIR/code-lessons.json`:
+   ```bash
+   node "<SKILL_DIR>/save-graph.mjs" --lessons "$PROJECT_ROOT" "$UA_DIR/intermediate/code-lessons.normalized.json"
+   mv "$UA_DIR/intermediate/code-lessons.normalized.json" "$UA_DIR/code-lessons.json"
+   ```
+   If lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 
 2. **Generate structural fingerprints baseline.** This creates the basis for future automatic incremental updates and **must succeed before `meta.json` is written** — otherwise auto-update sees a fresh commit hash with no fingerprints to compare against, classifies every file as STRUCTURAL, and escalates to `FULL_UPDATE` on every subsequent commit (issue #152).
 

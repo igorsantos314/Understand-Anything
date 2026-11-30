@@ -410,20 +410,22 @@ describe('scan-project.mjs — category assignment (project-scanner.md Step 4)',
   // for `.env.local` — neither hits CATEGORY_BY_EXT['.env']. Dotfile-style
   // configs were falling through to `code` / `unknown`. Caught by Codex
   // review on PR #204.
-  it('dotfile configs (.env, .env.local, .env.production) map to config + env language', () => {
+  it('excludes credential env files and keeps env templates scannable', () => {
     projectRoot = setupTree({
       '.env': 'API_KEY=abc\n',
       '.env.local': 'LOCAL=1\n',
       '.env.production': 'PROD=1\n',
+      '.env.example': 'API_KEY=replace-me\n',
     });
     const r = runScript(projectRoot);
     expect(r.status).toBe(0);
     for (const p of ['.env', '.env.local', '.env.production']) {
-      expect(byPath(r.output, p).fileCategory).toBe('config');
-      // LANGUAGE_BY_EXT['.env'] -> 'config' (the language id itself; not
-      // a typo — the language for env files is the 'config' bucket).
-      expect(byPath(r.output, p).language).toBe('config');
+      expect(byPath(r.output, p)).toBeUndefined();
     }
+    expect(r.output.securityExcluded).toBeGreaterThanOrEqual(3);
+    // A documented template is not credential material.
+    expect(byPath(r.output, '.env.example').fileCategory).toBe('config');
+    expect(byPath(r.output, '.env.example').language).toBe('config');
   });
 });
 
@@ -777,7 +779,7 @@ describe('scan-project.mjs — per-file failure resilience', () => {
     expect(r.stderr).toMatch(/file skipped from output/);
     // Final summary line still fires.
     expect(r.stderr).toMatch(
-      /scan-project: filesScanned=1 filteredByIgnore=0 complexity=small/,
+      /scan-project: filesScanned=1 filteredByIgnore=0 securityExcluded=0 complexity=small/,
     );
   });
 });
@@ -869,7 +871,7 @@ describe('scan-project.mjs — CLI entry guard + invocation', () => {
     expect(r.output.scriptCompleted).toBe(true);
     // Stats summary line fires on stderr.
     expect(r.stderr).toMatch(
-      /scan-project: filesScanned=2 filteredByIgnore=0 complexity=small/,
+      /scan-project: filesScanned=2 filteredByIgnore=0 securityExcluded=0 complexity=small/,
     );
     // Two files captured.
     expect(r.output.totalFiles).toBe(2);

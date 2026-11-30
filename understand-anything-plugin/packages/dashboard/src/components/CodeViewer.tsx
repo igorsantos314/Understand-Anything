@@ -34,10 +34,10 @@ type SourceState =
 let lessonsCache: CodeLessons | null = null;
 let lessonsPromise: Promise<CodeLessons | null> | null = null;
 
-function fetchCodeLessons(token: string): Promise<CodeLessons | null> {
+function fetchCodeLessons(_token: string): Promise<CodeLessons | null> {
   if (lessonsCache) return Promise.resolve(lessonsCache);
   if (!lessonsPromise) {
-    lessonsPromise = fetch(`/code-lessons.json?token=${encodeURIComponent(token)}`)
+    lessonsPromise = fetch("/code-lessons.json")
       .then(async (res) => {
         if (!res.ok) return null;
         // Lessons are agent-generated — validate/drop malformed shapes before
@@ -58,8 +58,8 @@ function fetchCodeLessons(token: string): Promise<CodeLessons | null> {
   return lessonsPromise;
 }
 
-function fileContentUrl(filePath: string, token: string): string {
-  const params = new URLSearchParams({ token, path: filePath });
+function fileContentUrl(filePath: string, _token: string): string {
+  const params = new URLSearchParams({ path: filePath });
   return `/file-content.json?${params.toString()}`;
 }
 

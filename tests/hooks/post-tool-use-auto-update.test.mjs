@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -29,6 +30,8 @@ const hooksConfig = JSON.parse(
 function runHook({
   command = 'git commit -m "test"',
   autoUpdate = true,
+  machineAutoUpdate = true,
+  consent = true,
   configContents,
   createConfig = true,
   createGraph = true,
@@ -38,7 +41,7 @@ function runHook({
   toolName = 'Bash',
   unsetPluginRoot = false,
 } = {}) {
-  const projectRoot = mkdtempSync(join(tmpdir(), 'ua-post-tool-use-'));
+  const projectRoot = realpathSync(mkdtempSync(join(tmpdir(), 'ua-post-tool-use-')));
   const dataDir = join(projectRoot, dataDirName);
   mkdirSync(dataDir);
   if (createConfig) {
@@ -49,8 +52,29 @@ function runHook({
   }
   if (createGraph) writeFileSync(join(dataDir, 'knowledge-graph.json'), '{}');
 
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'ua-post-tool-use-state-')));
+  const projectState = {};
+  if (machineAutoUpdate) projectState.autoUpdate = true;
+  if (consent) {
+    projectState.consents = {
+      'test-provider': {
+        categories: ['C0', 'C1', 'C2'],
+        grantedAt: '2026-01-01T00:00:00.000Z',
+      },
+    };
+  }
+  writeFileSync(
+    join(stateDir, 'state.json'),
+    JSON.stringify({ version: 1, projects: { [projectRoot]: projectState } }),
+  );
+
   const resolvedPluginRoot = pluginRoot ?? join(projectRoot, 'plugin root');
-  const env = { ...process.env, CLAUDE_PLUGIN_ROOT: resolvedPluginRoot };
+  const env = {
+    ...process.env,
+    CLAUDE_PLUGIN_ROOT: resolvedPluginRoot,
+    UA_STATE_DIR: stateDir,
+    UA_PROVIDER: 'test-provider',
+  };
   if (unsetPluginRoot) delete env.CLAUDE_PLUGIN_ROOT;
   const result = spawnSync(process.execPath, [hookScript], {
     cwd: projectRoot,
@@ -65,6 +89,7 @@ function runHook({
   });
 
   rmSync(projectRoot, { recursive: true, force: true });
+  rmSync(stateDir, { recursive: true, force: true });
   return { ...result, pluginRoot: resolvedPluginRoot };
 }
 
@@ -159,17 +184,23 @@ describe('PostToolUse auto-update hook', () => {
     expect(result.stdout).toBe('');
   });
 
-  it('stays silent when automatic updates are disabled', () => {
-    const result = runHook({ autoUpdate: false });
+  it('stays silent when machine-local automatic updates are disabled', () => {
+    const result = runHook({ machineAutoUpdate: false });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
   });
 
+  it('stays silent when machine-local consent is missing', () => {
+    const result = runHook({ consent: false });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('consent');
+    expect(result.stdout).not.toContain('incrementally update the knowledge graph');
+  });
+
   it.each([
     ['malformed stdin', { input: '{not-json' }],
-    ['a missing config', { createConfig: false }],
-    ['a malformed config', { configContents: '{not-json' }],
     ['a missing graph', { createGraph: false }],
   ])('stays silent for %s', (_scenario, options) => {
     const result = runHook(options);
@@ -177,5 +208,17 @@ describe('PostToolUse auto-update hook', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toBe('');
+  });
+
+  it.each([
+    ['a missing config', { createConfig: false }],
+    ['a malformed config', { configContents: '{not-json' }],
+  ])('treats %s as advisory when machine consent is recorded', (_scenario, options) => {
+    const result = runHook(options);
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.hookEventName).toBe(
+      'PostToolUse',
+    );
   });
 });
