@@ -1,5 +1,10 @@
 import { describe, it, expect, afterAll } from "vitest";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,8 +13,13 @@ import { REPO_ROOT, makeTemp, cleanupTemp } from "./helpers.mjs";
 afterAll(cleanupTemp);
 
 const read = (relative) => readFileSync(join(REPO_ROOT, relative), "utf8");
+const HAS_GITHUB = existsSync(join(REPO_ROOT, ".github"));
+const HAS_WORKFLOWS = existsSync(join(REPO_ROOT, ".github", "workflows"));
 
-describe("CI and release integrity", () => {
+// Forks may intentionally remove `.github` for local-only installs. The
+// supply-chain checks remain relevant, but the CI-specific assertions only
+// make sense when workflows are present.
+describe.skipIf(!HAS_WORKFLOWS)("CI workflow integrity", () => {
   it("pins every third-party action to a commit SHA", () => {
     const dir = join(REPO_ROOT, ".github", "workflows");
     for (const file of readdirSync(dir).filter((name) => name.endsWith(".yml"))) {
@@ -29,7 +39,18 @@ describe("CI and release integrity", () => {
       expect(source, file).toContain("pnpm install --frozen-lockfile");
     }
   });
+});
 
+describe.skipIf(!HAS_GITHUB)("release checklist", () => {
+  it("documents the release security checklist", () => {
+    const checklist = read(".github/RELEASE_CHECKLIST.md");
+    expect(checklist).toContain("SBOM");
+    expect(checklist).toContain("sha256");
+    expect(checklist).toContain("trust-sensitive");
+  });
+});
+
+describe("release and installation integrity", () => {
   it("passes the dependency and binary integrity gates", () => {
     for (const script of [
       "scripts/check-dependency-integrity.mjs",
@@ -87,12 +108,5 @@ describe("CI and release integrity", () => {
       expect(source, file).not.toMatch(/2>\/dev\/null \|\| pnpm install/);
       expect(source.toLowerCase(), file).toContain("ask the user");
     }
-  });
-
-  it("documents the release security checklist", () => {
-    const checklist = read(".github/RELEASE_CHECKLIST.md");
-    expect(checklist).toContain("SBOM");
-    expect(checklist).toContain("sha256");
-    expect(checklist).toContain("trust-sensitive");
   });
 });

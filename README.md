@@ -187,6 +187,13 @@ An interactive web dashboard opens with your codebase visualized as a graph — 
 
 Understand-Anything works across multiple AI coding platforms.
 
+> **Local fork (no GitHub / no marketplace):** from this checkout run
+> `bash install-local.sh --platform opencode` (or your platform). It builds the
+> packages and links the skills in place, and writes an
+> `understand-anything` launcher. Full guide:
+> [docs/LOCAL_INSTALL.md](docs/LOCAL_INSTALL.md). The commands below install
+> from the public upstream repository.
+
 ### Claude Code (Native)
 
 ```bash

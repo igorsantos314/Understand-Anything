@@ -14,6 +14,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  Assignment,
+  Declaration,
+  PropertyDefinition,
+  Reflection,
+} from './fixtures/computed-methods.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
@@ -315,14 +321,15 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
   });
 
   it.each([
-    ['declaration', 'export class Service { ["method" + "0"]() { return 1; } method1() {} }\n'],
-    ['assignment', 'export class Service { method1() {} }; Service.prototype["method" + "0"] = function() {};\n'],
-    ['property definition', 'export class Service { method1() {} }; Object.defineProperty(Service.prototype, "method" + "0", { value() {} });\n'],
-    ['reflection', 'export class Service { method1() {} }; Reflect.defineProperty(Service.prototype, "method" + "0", { value() {} });\n'],
-  ])('does not publish a missing method whose computed %s still denotes the old symbol', (_label, source) => {
+    ['declaration', 'export class Service { ["method" + "0"]() { return 1; } method1() {} }\n', Declaration],
+    ['assignment', 'export class Service { method1() {} }; Service.prototype["method" + "0"] = function() {};\n', Assignment],
+    ['property definition', 'export class Service { method1() {} }; Object.defineProperty(Service.prototype, "method" + "0", { value() {} });\n', PropertyDefinition],
+    ['reflection', 'export class Service { method1() {} }; Reflect.defineProperty(Service.prototype, "method" + "0", { value() {} });\n', Reflection],
+  ])('does not publish a missing method whose computed %s still denotes the old symbol', (_label, source, RuntimeClass) => {
     const f = symbolFixture(2);
-    const result = new Function(source.replace('export ', '') + '\nreturn Service;')();
-    expect(Object.hasOwn(result.prototype, 'method0')).toBe(true);
+    // Static fixtures imported above prove the runtime semantics; the analyzer
+    // still receives the exact source text below. No dynamic code evaluation.
+    expect(Object.hasOwn(RuntimeClass.prototype, 'method0')).toBe(true);
     writeProjectFile(f.root, 'src/a.ts', source);
     commit(f.root, 'use a computed method name');
     const before = f.persisted();
